@@ -16,6 +16,8 @@ class PTTime(_ISiteSigninHandler):
 
     # 签到成功
     _succeed_regex = ['签到成功']
+    # 重复签到（如“拒绝访问：已签到，无需再签”）
+    _already_signed_regex = ['今日已签到', '已经签到', '已签到', '无需再签']
 
     @classmethod
     def match(cls, url: str) -> bool:
@@ -61,6 +63,12 @@ class PTTime(_ISiteSigninHandler):
         if sign_status:
             logger.info(f"{site} 签到成功")
             return True, '签到成功'
+
+        already_signed = self.sign_in_result(html_res=html_text,
+                                             regexs=self._already_signed_regex)
+        if already_signed:
+            logger.info(f"{site} 今日已签到")
+            return True, '今日已签到'
 
         logger.error(f"{site} 签到失败，签到接口返回 {html_text}")
         return False, '签到失败'

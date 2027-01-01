@@ -58,7 +58,7 @@ class PTQQIntegrationTest(PluginProxyFixture):
         self.module.re0.save_private(self.plugin._ptqq_cookie_path(), COOKIE.encode("ascii"))
 
     def test_defaults_legacy_config_and_independent_state(self):
-        self.assertEqual(self.plugin.plugin_version, "3.0.8.13")
+        self.assertRegex(self.plugin.plugin_version, r"^3\.0\.8\.\d+$")
         self.assertFalse(self.plugin.get_state())
         defaults = self.plugin.get_form()[1]
         self.assertFalse(defaults["re0_enabled"])

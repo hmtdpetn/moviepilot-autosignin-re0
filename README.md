@@ -1,6 +1,6 @@
 # MoviePilot AutoSignIn 定制版（Re0 + 多站点插件代理）
 
-基于官方 [jxxghp/MoviePilot-Plugins](https://github.com/jxxghp/MoviePilot-Plugins) 的 **AutoSignIn `v3.0.8`**（commit `69c7c7dc6fa6e23f639e1dc850fdfbc779f1c98d`，原作者 `thsrite`）维护的个人定制版，当前版本 **`3.0.8.13`**，适配 **MoviePilot `>= 3.1.6`（V3 插件机制）**。
+基于官方 [jxxghp/MoviePilot-Plugins](https://github.com/jxxghp/MoviePilot-Plugins) 的 **AutoSignIn `v3.0.8`**（commit `69c7c7dc6fa6e23f639e1dc850fdfbc779f1c98d`，原作者 `thsrite`）维护的个人定制版，当前版本 **`3.0.8.14`**，适配 **MoviePilot `>= 3.1.6`（V3 插件机制）**。
 
 > 本仓库为干净源码包：**不包含**任何真实 Cookie、API Key、节点凭据、代理订阅、NAS IP 或个人路径信息。
 
@@ -17,6 +17,7 @@
 | **U2（幼儿园）签到判定修复** | `3.0.8.10` | 仅排除真正的答题提交表单（`input[name="req"]` 或 `action=show`），避免历史查询表单误判；改用 `visible_html()` 检查可见 `<a href="showup.php">` 文本是否命中 `已签到 / 已簽到 / Show Up / Показать`，避免页面帮助文案中的“签到失败”触发通用负向正则。 |
 | **猫站（PTerClub）域名兼容** | `3.0.8.11` | `sites/pterclub.py` 同时匹配 `pterclub.net` 与 `pterclub.com`，并按站点实际 URL 拼接 `/attendance-ajax.php`，避免硬编码旧域名导致无法命中专用处理器。 |
 | **PTQQ 每日签到与内置集成** | `3.0.8.12` / `3.0.8.13` | 新增 `sites/ptqq.py` 并按 `Re0` 同款独立模式集成（无需 MP 原生站点表支持）：`0600` 独立 Cookie 与可选 UA、北京时间 `08:05` 独立调度、插件代理可选 `ptqq.cc`（默认直连）、受认证管理接口、合并进入统一「签到状态」表及前端「PTQQ 签到」区块。 |
+| **PT时间与学校重复签到修复** | `3.0.8.14` | `sites/pttime.py` 补齐 `已签到 / 无需再签` 识别；`__init__.py` 保护同日已确认的 `签到成功` 不被后续重复检查的「登录成功，签到未确认」覆写（解决学校等仅首次返回提示的站点在第二轮被覆盖的问题）。 |
 
 完整逐版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -24,7 +25,7 @@
 
 ```text
 .
-├── package.v3.json              # MoviePilot V3 插件索引（含 3.0.8.13 及上游历史）
+├── package.v3.json              # MoviePilot V3 插件索引（含 3.0.8.14 及上游历史）
 ├── plugins.v3/
 │   └── autosignin/              # 完整插件运行目录（37 个文件，含预构建 dist/assets/）
 │       ├── __init__.py          # 插件主入口、调度、接口路由与代理同步

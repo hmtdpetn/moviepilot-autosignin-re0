@@ -50,7 +50,7 @@ class AutoSignIn(_PluginBase):
     # 插件图标
     plugin_icon = "signin.png"
     # 插件版本
-    plugin_version = "3.0.8.13"
+    plugin_version = "3.0.8.14"
     # 插件作者
     plugin_author = "thsrite"
     # 作者主页
@@ -2085,6 +2085,12 @@ class AutoSignIn(_PluginBase):
                 site_name = s[0]
                 # ThreadPool.map 保持输入顺序，直接绑定 ID，兼容同名和自定义站点。
                 site_id = site.get("id")
+                prev = results.get(str(site_id))
+                if (type_str == "签到" and isinstance(prev, dict)
+                        and prev.get("success") is True
+                        and not s.success and s.logged_in):
+                    logger.info(f"{site_name} 当天已确认签到成功，保留原签到结果（本次：{s.message}）")
+                    s = SiteResult(s.site_name, "今日已签到", True, True)
                 results[str(site_id)] = {"success": s.success, "message": s.message, "logged_in": s.logged_in}
 
                 if site_id not in reused_ids and not s.logged_in and 'Cookie已失效' in s.message and site_id in builtin_site_ids:

@@ -2,6 +2,11 @@
 
 本项目基于官方 [jxxghp/MoviePilot-Plugins](https://github.com/jxxghp/MoviePilot-Plugins) 的 `AutoSignIn v3.0.8`（commit `69c7c7dc6fa6e23f639e1dc850fdfbc779f1c98d`）进行本地定制与问题修复。
 
+## v3.0.8.14（2027-01-02）
+- 修复 **PT时间（`pttime.org`）** 重复签到误判（`plugins.v3/autosignin/sites/pttime.py`）：补齐 `今日已签到` / `已经签到` / `已签到` / `无需再签` 识别，将 `拒绝访问：已签到，无需再签` 正确返回为 `今日已签到`。
+- 修复 **学校（`pt.btschool.club`）** 同日重复检查覆盖成功状态（`plugins.v3/autosignin/__init__.py`）：由于站端已签后不再显示一次性到账提示，同一天已确认 `签到成功` 时，后续重复检查仅确认登录不会再将其覆写为「登录成功，签到未确认」（保留为 `今日已签到`），首次验证标准不变。
+- 新增离线测试 `tests/test_pttime_btschool.py`，并将 `tests/test_ptqq_integration.py` 中旧版本硬编码改为正则断言。
+
 ## v3.0.8.13（2027-01-02）
 - 将 **PTQQ（`ptqq.cc`）** 作为内置独立站点集成进 `AutoSignIn`（无需添加到 MoviePilot 原生站点表，复用 `Re0` 同款模式）：
   - 新增 `ptqq-checkin.cookie` 私有存储（`0600` 权限）、可选 `ptqq_ua`、默认关闭的 `ptqq_enabled` 开关与北京时间 **08:05** 独立定时任务 `AutoSignIn_PTQQ`；
