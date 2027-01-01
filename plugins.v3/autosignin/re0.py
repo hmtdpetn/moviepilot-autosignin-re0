@@ -61,10 +61,17 @@ def parse_cookie(header: str) -> dict[str, str]:
 def load_cookie(path: Path) -> str:
     if path.parent.is_symlink():
         raise Re0Error("Re0 Cookie 数据目录不可用。")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    windows = os.name == "nt"
+    original = path.lstat() if windows else None
+    if windows and not stat.S_ISREG(original.st_mode):
+        raise Re0Error("Re0 Cookie 文件权限异常。")
+    flags = os.O_RDONLY | (os.O_BINARY if windows else os.O_NOFOLLOW | os.O_NONBLOCK)
+    fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stored:
         info = os.fstat(stored.fileno())
-        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+        if (not stat.S_ISREG(info.st_mode)
+                or (windows and not os.path.samestat(original, info))
+                or (not windows and stat.S_IMODE(info.st_mode) != 0o600)):
             raise Re0Error("Re0 Cookie 文件权限异常。")
         if info.st_size > COOKIE_LIMIT:
             raise Re0Error("Re0 Cookie 文件长度异常。")
@@ -80,16 +87,18 @@ def save_private(path: Path, content: bytes) -> None:
     if path.parent.is_symlink() or path.is_symlink():
         raise Re0Error("Re0 数据目录不可用。")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".re0-", delete=False) as temp:
-        staged = Path(temp.name)
-        try:
-            os.fchmod(temp.fileno(), 0o600)
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".re0-", delete=False)
+    staged = Path(temp.name)
+    try:
+        with temp:
+            if os.name != "nt":
+                os.fchmod(temp.fileno(), 0o600)
             temp.write(content)
             temp.flush()
             os.fsync(temp.fileno())
-            os.replace(staged, path)
-        finally:
-            staged.unlink(missing_ok=True)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _user_id(value):

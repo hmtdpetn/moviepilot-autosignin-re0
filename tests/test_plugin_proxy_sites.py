@@ -50,7 +50,7 @@ class OfflineTestCase(unittest.TestCase):
         self.directory = Path(self.enter_context(TemporaryDirectory()))
 
 
-class PluginProxyTest(OfflineTestCase):
+class PluginProxyFixture(OfflineTestCase):
     def setUp(self):
         super().setUp()
         self.settings = SimpleNamespace(PROXY={"https": "http://mp-proxy.invalid"},
@@ -95,7 +95,6 @@ class PluginProxyTest(OfflineTestCase):
         self.module = importlib.import_module("app.plugins.autosignin")
         self.sites = importlib.import_module("app.plugins.autosignin.sites")
         self.proxy = self.module.re0_proxy
-        self.enter_context(patch.object(self.module.re0, "load_cookie", side_effect=FileNotFoundError))
         self.plugin = self.module.AutoSignIn()
         self.plugin.get_data_path = lambda: self.directory
         self.plugin.get_data = Mock(return_value=None)
@@ -108,6 +107,8 @@ class PluginProxyTest(OfflineTestCase):
     def site(self, site_id=10, url="https://u2.dmhy.org/", **kwargs):
         return {"id": site_id, "name": "Tracker", "url": url, "cookie": "fixture", **kwargs}
 
+
+class PluginProxyTest(PluginProxyFixture):
     def test_config_compatibility_and_safe_status_options(self):
         original = dict(enabled=False, notify=True, rich_notify=False, cron="1 8 * * *", onlyonce=False,
                         queue_cnt=1, sign_sites=[10], login_sites=["all"], retry_keyword="retry", auto_cf=0,
@@ -117,12 +118,14 @@ class PluginProxyTest(OfflineTestCase):
                                 ({"proxy_sites": [10, {}, True, "custom", "re0", 10, 99]}, [10, "custom", "re0"])):
             with self.subTest(extra=extra):
                 self.plugin.init_plugin({**original, **extra})
-                self.plugin.update_config.assert_called_with({**original, "proxy_sites": expected})
+                self.plugin.update_config.assert_called_with({**original, "proxy_sites": expected,
+                                                              "ptqq_enabled": False, "ptqq_ua": ""})
                 status = self.plugin.re0_status()
                 self.assertEqual(status["proxy_sites"], expected)
                 self.assertEqual(status["route"], "cf4")
                 self.assertEqual(status["proxy_site_options"], [
-                    {"title": "Re0", "value": "re0"}, {"title": "U2", "value": 10},
+                    {"title": "Re0", "value": "re0"}, {"title": "PTQQ", "value": "ptqq"},
+                    {"title": "U2", "value": 10},
                     {"title": "Other", "value": 11}, {"title": "Custom", "value": "custom"},
                 ])
         endpoint = next(api for api in self.plugin.get_api() if api["path"] == "/re0/status")

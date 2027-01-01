@@ -1,14 +1,16 @@
 {
   "AutoSignIn": {
     "name": "站点自动签到",
-    "description": "PT 站点模拟登录及签到，支持 Re0 每日签到与多站点按域名隔离的专用代理。",
+    "description": "PT 站点模拟登录及签到，支持 Re0 与 PTQQ 每日签到及多站点按域名隔离的专用代理。",
     "labels": "站点",
-    "version": "3.0.8.11",
+    "version": "3.0.8.13",
     "icon": "signin.png",
     "author": "thsrite (modified by hmtdpetn)",
     "level": 2,
     "release": false,
     "history": {
+      "v3.0.8.13": "将 PTQQ 集成为内置独立站点（同 Re0 模式）：独立 0600 Cookie 与可选 UA、北京时间 08:05 定时签到、插件代理多选支持、认证管理接口及合并「签到状态」表，并重建前端页面。",
+      "v3.0.8.12": "新增 PTQQ（ptqq.cc）专用处理器 sites/ptqq.py 与离线单测，校验登录态与 #sign 状态，仅未签时提交 /me/sign 并回读确认。",
       "v3.0.8.11": "修复猫站（PTerClub）域名兼容：sites/pterclub.py 同时匹配 pterclub.net 与 pterclub.com，并按站点配置 URL 拼接 /attendance-ajax.php。",
       "v3.0.8.10": "修复 U2 签到状态判定：排除历史签到查询表单误匹配，并改用可见 showup.php 链接文本识别已签到状态，避免页面帮助文案中的“签到失败”触发通用负向正则。",
       "v3.0.8.9": "修复天空（HDSky）签到超时与报错误导：为 showup.php POST 增加超时参数，按无响应/HTTP 状态码/非 JSON/业务提示准确报错，并修复验证码获取循环未在无响应或非 200 时递增重试次数。",

@@ -2,6 +2,19 @@
 
 本项目基于官方 [jxxghp/MoviePilot-Plugins](https://github.com/jxxghp/MoviePilot-Plugins) 的 `AutoSignIn v3.0.8`（commit `69c7c7dc6fa6e23f639e1dc850fdfbc779f1c98d`）进行本地定制与问题修复。
 
+## v3.0.8.13（2027-01-02）
+- 将 **PTQQ（`ptqq.cc`）** 作为内置独立站点集成进 `AutoSignIn`（无需添加到 MoviePilot 原生站点表，复用 `Re0` 同款模式）：
+  - 新增 `ptqq-checkin.cookie` 私有存储（`0600` 权限）、可选 `ptqq_ua`、默认关闭的 `ptqq_enabled` 开关与北京时间 **08:05** 独立定时任务 `AutoSignIn_PTQQ`；
+  - 新增受认证保护的 `POST /plugin/AutoSignIn/re0/ptqq/cookie`（只读登录校验后保存）和 `POST /plugin/AutoSignIn/re0/ptqq/checkin`（当天已签跳过重复提交），并在 `GET /re0/status` 返回非敏感状态；
+  - 在「插件代理」多选列表中新增 `PTQQ`（默认直连，勾选后按精确域名 `ptqq.cc` 走专用代理）；
+  - 将 `PTQQ` 合并至与 `Re0` 和 PT 站点共用的「签到状态」表格及 14 天历史；
+  - 更新 `frontend/Config.vue` 新增「PTQQ 签到」配置区块并重新构建 `dist/assets/`。
+
+## v3.0.8.12（2027-01-02）
+- 新增 **PTQQ（`ptqq.cc`）** 专用处理器（`plugins.v3/autosignin/sites/ptqq.py`）与离线单元测试（`tests/test_ptqq.py`）：
+  - 先读取 `GET /me` 校验登录态与 `#sign` 状态（排除隐藏元素干扰），已显示「今日已签到」时直接返回、不重复提交；
+  - 未签时从原始 HTML 提取 `#sign` 表单隐藏 `_csrf`，提交 `POST /me/sign`（禁止跟随非 `/me` 跳转），提交后必须再次确认「今日已签到」徽标才计为成功。
+
 ## v3.0.8.11（2027-01-01）
 - 修复 **猫站（PTerClub）** 域名兼容（`plugins.v3/autosignin/sites/pterclub.py`）：
   - `match()` 同时兼容 `pterclub.net` 与 `pterclub.com`（原版仅匹配 `.com`）；

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from multiprocessing.dummy import Pool as ThreadPool
 from multiprocessing.pool import ThreadPool
 from pathlib import Path
+from threading import Lock
 from typing import Any, List, Dict, Tuple, Optional
 from urllib.parse import urljoin
 
@@ -27,6 +28,7 @@ from app.plugins.autosignin.notification import build_notification_content
 from app.plugins.autosignin.result import SiteResult, has_login_evidence, has_login_form, has_signin_evidence, merge_failure_messages
 from app.plugins.autosignin import re0, re0_proxy
 from app.plugins.autosignin.sites import proxy_override, resolve_playwright_proxy, resolve_proxies
+from app.plugins.autosignin.sites.ptqq import ORIGIN as PTQQ_ORIGIN, PTQQ, validate_cookie as validate_ptqq_cookie
 from app.schemas.types import EventType, MessageType
 from app.sdk.network import RequestUtils
 from app.sdk.utilities import StringUtils
@@ -44,11 +46,11 @@ class AutoSignIn(_PluginBase):
     # 插件名称
     plugin_name = "站点自动签到"
     # 插件描述
-    plugin_desc = "PT 站点模拟登录及签到，支持 Re0 每日签到。"
+    plugin_desc = "PT 站点模拟登录及签到，支持 Re0 和 PTQQ 每日签到。"
     # 插件图标
     plugin_icon = "signin.png"
     # 插件版本
-    plugin_version = "3.0.8.11"
+    plugin_version = "3.0.8.13"
     # 插件作者
     plugin_author = "thsrite"
     # 作者主页
@@ -70,6 +72,11 @@ class AutoSignIn(_PluginBase):
     _RANDOM_EXECUTIONS = 2
     _RANDOM_BEGIN_HOUR = 9
     _RANDOM_END_HOUR = 23
+    _PTQQ_COOKIE_NAME = "ptqq-checkin.cookie"
+    _PTQQ_UA_LIMIT = 512
+    _PTQQ_LAST_CHECKIN = "ptqq-last-checkin"
+    _PTQQ_HISTORY = "ptqq-history"
+    _ptqq_checkin_lock = Lock()
 
     # 定时器
     _scheduler: Optional[BackgroundScheduler] = None
@@ -92,6 +99,8 @@ class AutoSignIn(_PluginBase):
     _auto_cf: int = 0
     _re0_enabled: bool = False
     _re0_route: str = "direct"
+    _ptqq_enabled: bool = False
+    _ptqq_ua: str = ""
     _proxy_sites: list = ["re0"]
 
     def init_plugin(self, config: dict = None):
@@ -101,6 +110,8 @@ class AutoSignIn(_PluginBase):
         self.stop_service()
         self._rich_notify = (config or {}).get("rich_notify", True)
         self._re0_enabled = (config or {}).get("re0_enabled") is True
+        self._ptqq_enabled = (config or {}).get("ptqq_enabled") is True
+        self._ptqq_ua = self._clean_ptqq_ua((config or {}).get("ptqq_ua"))
         route = (config or {}).get("re0_route")
         if isinstance(route, str) and re.fullmatch(r"cf4|node-[0-9a-f]{32}", route):
             self._re0_route = route
@@ -128,7 +139,7 @@ class AutoSignIn(_PluginBase):
             if proxy_sites is not None:
                 self._proxy_sites = list(dict.fromkeys(
                     site_id for site_id in (proxy_sites if isinstance(proxy_sites, list) else [])
-                    if type(site_id) in (str, int) and (site_id == "re0" or site_id in all_sites)
+                    if type(site_id) in (str, int) and (site_id in ("re0", "ptqq") or site_id in all_sites)
                 ))
             self._sign_sites = ([self._ALL_SITES] if self._ALL_SITES in self._sign_sites else
                                 [site_id for site_id in all_sites if site_id in self._sign_sites])
@@ -167,7 +178,7 @@ class AutoSignIn(_PluginBase):
 
     def get_state(self) -> bool:
         """返回插件启用状态。"""
-        return bool(self._enabled or self._re0_enabled)
+        return bool(self._enabled or self._re0_enabled or self._ptqq_enabled)
 
     def __update_config(self):
         """保存原始站点选择，避免全选退化为固定站点列表。"""
@@ -187,6 +198,8 @@ class AutoSignIn(_PluginBase):
                 "clean": self._clean,
                 "re0_enabled": self._re0_enabled,
                 "re0_route": self._re0_route,
+                "ptqq_enabled": self._ptqq_enabled,
+                "ptqq_ua": self._ptqq_ua,
                 "proxy_sites": self._proxy_sites,
             }
         )
@@ -236,6 +249,8 @@ class AutoSignIn(_PluginBase):
                 ("/re0/pt-history", self._pt_history, "GET", "读取 PT 签到详情"),
                 ("/re0/status", self.re0_status, "GET", "读取 Re0 签到状态"),
                 ("/re0/cookie", self.re0_update_cookie, "POST", "验证并保存 Re0 Cookie"),
+                ("/re0/ptqq/cookie", self._ptqq_update_cookie, "POST", "验证并保存 PTQQ Cookie"),
+                ("/re0/ptqq/checkin", self._ptqq_manual_checkin, "POST", "手动执行 PTQQ 签到"),
                 ("/re0/proxies", self.re0_import_proxies, "POST", "导入 Re0 代理节点"),
             )
         ]]
@@ -258,7 +273,9 @@ class AutoSignIn(_PluginBase):
 
     def _allowed_proxy_domains(self) -> list:
         domains = ["re0.me"] if "re0" in self._proxy_sites else []
-        selected = set(self._proxy_sites) - {"re0"}
+        if "ptqq" in self._proxy_sites:
+            domains.append(PTQQ.site_url)
+        selected = set(self._proxy_sites) - {"re0", "ptqq"}
         if selected:
             urls = [site.url for site in SiteOper().list_order_by_pri() if site.id in selected]
             urls.extend(site.get("url") for site in SitesHelper().get_indexers() + self.__custom_sites()
@@ -286,11 +303,17 @@ class AutoSignIn(_PluginBase):
             "route": self._re0_route,
             "nodes": re0_proxy.choices(self._re0_proxy_path()),
             "proxy_sites": self._proxy_sites,
-            "proxy_site_options": ([{"title": "Re0", "value": "re0"}]
+            "proxy_site_options": ([{"title": "Re0", "value": "re0"}, {"title": "PTQQ", "value": "ptqq"}]
                                    + [{"title": site.name, "value": site.id} for site in SiteOper().list_order_by_pri()]
                                    + [{"title": site.get("name"), "value": site.get("id")}
                                       for site in self.__custom_sites()]),
             "last_checkin": self.get_data("re0-last-checkin") or {},
+            "ptqq": {
+                "enabled": self._ptqq_enabled,
+                "configured": self._ptqq_cookie_configured(),
+                "ua": self._ptqq_ua,
+                "last_checkin": self.get_data(self._PTQQ_LAST_CHECKIN) or {},
+            },
         }
 
     async def re0_update_cookie(self, request: Request, _=Depends(get_current_active_superuser_async)) -> dict:
@@ -344,20 +367,27 @@ class AutoSignIn(_PluginBase):
             return re0.access(values, checkin=checkin, route=effective_route)
 
     def _re0_history(self) -> dict:
-        saved = self.get_data("re0-checkin-history")
+        return self._standalone_history("re0-last-checkin", "re0-checkin-history")
+
+    def _standalone_history(self, latest_key: str, history_key: str) -> dict:
+        saved = self.get_data(history_key)
         history = dict(saved) if isinstance(saved, dict) else {}
-        latest = self.get_data("re0-last-checkin")
+        latest = self.get_data(latest_key)
         if isinstance(latest, dict) and isinstance(latest.get("date"), str):
             history.setdefault(latest["date"], latest)
         return history
 
     def _save_re0_result(self, day: str, message: str):
+        self._save_standalone_result("re0-last-checkin", "re0-checkin-history", day, message)
+
+    def _save_standalone_result(self, latest_key: str, history_key: str, day: str, message: str):
         record = {"date": day, "message": message}
         cutoff = (datetime.fromisoformat(day).date() - timedelta(days=self._HISTORY_DAYS - 1)).isoformat()
-        history = {date: value for date, value in self._re0_history().items() if cutoff <= date <= day}
+        history = {date: value for date, value in self._standalone_history(latest_key, history_key).items()
+                   if cutoff <= date <= day}
         history[day] = record
-        self.save_data("re0-checkin-history", history)
-        self.save_data("re0-last-checkin", record)
+        self.save_data(history_key, history)
+        self.save_data(latest_key, record)
 
     def _re0_daily_checkin(self):
         if not self._re0_enabled:
@@ -377,6 +407,100 @@ class AutoSignIn(_PluginBase):
             message = str(exc)
         self._save_re0_result(date, message)
 
+    def _ptqq_cookie_path(self) -> Path:
+        return self.get_data_path() / self._PTQQ_COOKIE_NAME
+
+    def _ptqq_load_cookie(self) -> str:
+        return validate_ptqq_cookie(re0.load_cookie(self._ptqq_cookie_path()))
+
+    def _ptqq_cookie_configured(self) -> bool:
+        try:
+            self._ptqq_load_cookie()
+        except (OSError, ValueError, re0.Re0Error):
+            return False
+        return True
+
+    @classmethod
+    def _clean_ptqq_ua(cls, ua) -> str:
+        if not isinstance(ua, str):
+            return ""
+        return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", ua).strip()[:cls._PTQQ_UA_LIMIT]
+
+    def _ptqq_access(self, cookie: str, ua: str, *, checkin: bool = False) -> Tuple[bool, str]:
+        site_info = CommentedMap(id="ptqq", name="PTQQ", url=PTQQ_ORIGIN, cookie=cookie, ua=ua, proxy=False)
+        with self._site_proxy(site_info):
+            handler = PTQQ()
+            return handler.signin(site_info) if checkin else handler.login(site_info)
+
+    async def _ptqq_update_cookie(self, request: Request, _=Depends(get_current_active_superuser_async)) -> dict:
+        if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
+            return {"success": False, "message": "请输入有效的 PTQQ Cookie。"}
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 6 * (re0.COOKIE_LIMIT + self._PTQQ_UA_LIMIT) + 1024:
+                return {"success": False, "message": "PTQQ Cookie 请求长度超出限制。"}
+            body.extend(chunk)
+        return await run_in_threadpool(self._ptqq_validate_and_save, body)
+
+    def _ptqq_validate_and_save(self, body: bytearray) -> dict:
+        try:
+            payload = json.loads(body)
+            cookie = validate_ptqq_cookie(payload.get("cookie") if isinstance(payload, dict) else None)
+        except (ValueError, RecursionError):
+            return {"success": False, "message": "PTQQ Cookie 必须是含有效 pt_sess 的单行 ASCII 文本，且不超过 16 KB。"}
+        ua = self._ptqq_ua if "ua" not in payload else self._clean_ptqq_ua(payload["ua"])
+        if not all(ord(char) < 256 for char in ua):
+            return {"success": False, "message": "PTQQ User-Agent 含无效的请求头字符。"}
+        path = self._ptqq_cookie_path()
+        if path.parent.is_symlink() or path.is_symlink() or (path.exists() and not path.is_file()):
+            return {"success": False, "message": "PTQQ Cookie 路径不是可用的普通文件。"}
+        try:
+            success, message = self._ptqq_access(cookie, ua)
+        except re0.Re0Error:
+            return {"success": False, "message": "PTQQ 插件代理不可用，请检查已保存的代理配置。"}
+        except Exception:
+            return {"success": False, "message": "无法验证 PTQQ 登录，请检查站点连接和 User-Agent。"}
+        if not success:
+            return {"success": False, "message": message}
+        try:
+            re0.save_private(path, cookie.encode("ascii"))
+        except (OSError, re0.Re0Error):
+            return {"success": False, "message": "保存 PTQQ Cookie 失败，请检查插件数据目录。"}
+        if "ua" in payload:
+            self._ptqq_ua = ua
+            self.__update_config()
+        return {"success": True, "message": "PTQQ 登录已验证，Cookie 已保存。"}
+
+    def _ptqq_manual_checkin(self, _=Depends(get_current_active_superuser_async)) -> dict:
+        return self._ptqq_daily_checkin(manual=True)
+
+    def _ptqq_daily_checkin(self, *, manual: bool = False) -> dict:
+        if not manual and not self._ptqq_enabled:
+            return {"success": False, "message": "PTQQ 每日签到未启用。", "already": False}
+        with self._ptqq_checkin_lock:
+            day = datetime.now(pytz.timezone("Asia/Shanghai")).date().isoformat()
+            latest = self.get_data(self._PTQQ_LAST_CHECKIN) or {}
+            if latest.get("date") == day:
+                message = latest.get("message", "签到结果未确认。")
+                success = message in ("签到成功", "今日已签到")
+                if success or not manual:
+                    return {"success": success, "message": message, "already": success}
+            try:
+                cookie = self._ptqq_load_cookie()
+            except (OSError, ValueError, re0.Re0Error):
+                success, message = False, "签到失败，请先配置有效的 PTQQ Cookie。"
+            else:
+                self._save_standalone_result(self._PTQQ_LAST_CHECKIN, self._PTQQ_HISTORY, day,
+                                             "签到已发起，结果未确认。")
+                try:
+                    success, message = self._ptqq_access(cookie, self._ptqq_ua, checkin=True)
+                except re0.Re0Error:
+                    success, message = False, "签到失败，PTQQ 插件代理不可用。"
+                except Exception:
+                    success, message = False, "签到失败，PTQQ 请求异常。"
+            self._save_standalone_result(self._PTQQ_LAST_CHECKIN, self._PTQQ_HISTORY, day, message)
+            return {"success": success, "message": message, "already": success and message == "今日已签到"}
+
     def get_service(self) -> List[Dict[str, Any]]:
         jobs = self._pt_services()
         if self._re0_enabled:
@@ -385,6 +509,14 @@ class AutoSignIn(_PluginBase):
                 "name": "Re0 每日签到",
                 "trigger": CronTrigger(hour=8, minute=0, timezone="Asia/Shanghai"),
                 "func": self._re0_daily_checkin,
+                "kwargs": {},
+            })
+        if self._ptqq_enabled:
+            jobs.append({
+                "id": "AutoSignIn_PTQQ",
+                "name": "PTQQ 每日签到",
+                "trigger": CronTrigger(hour=8, minute=5, timezone="Asia/Shanghai"),
+                "func": self._ptqq_daily_checkin,
                 "kwargs": {},
             })
         return jobs
@@ -835,6 +967,8 @@ class AutoSignIn(_PluginBase):
             "retry_keyword": "错误|失败",
             "re0_enabled": False,
             "re0_route": "direct",
+            "ptqq_enabled": False,
+            "ptqq_ua": "",
             "proxy_sites": ["re0"],
         }
 
@@ -869,6 +1003,7 @@ class AutoSignIn(_PluginBase):
         }
         sites_info = self._build_sites_info()
         re0_history = self._re0_history()
+        ptqq_history = self._standalone_history(self._PTQQ_LAST_CHECKIN, self._PTQQ_HISTORY)
 
         # 获取常规日期格式数据
         for day in date_list:
@@ -880,6 +1015,10 @@ class AutoSignIn(_PluginBase):
                 status = ("签到成功" if re0_record.get("source") == "user_verified"
                           else re0_record["message"])
                 all_data["signin"].append({"site": "Re0", "status": status, "date": day_str, "day_obj": day})
+            ptqq_record = ptqq_history.get(day_formatted)
+            if isinstance(ptqq_record, dict) and ptqq_record.get("message"):
+                all_data["signin"].append({"site": "PTQQ", "status": ptqq_record["message"],
+                                          "date": day_str, "day_obj": day})
 
             # 获取"月日"格式数据
             day_data = self.get_data(day_str)
@@ -980,7 +1119,7 @@ class AutoSignIn(_PluginBase):
                     })
 
         # 如果没有数据且没有配置站点，显示提示信息
-        if (not self._re0_enabled and not all_data["signin"] and not all_data["login"]
+        if (not self._re0_enabled and not self._ptqq_enabled and not all_data["signin"] and not all_data["login"]
                 and not self._sign_sites and not self._login_sites):
             return [{
                 'component': 'VAlert',
@@ -1044,6 +1183,8 @@ class AutoSignIn(_PluginBase):
             login_site_data.setdefault(site_name, [])
         if self._re0_enabled:
             signin_site_data.setdefault("Re0", [])
+        if self._ptqq_enabled:
+            signin_site_data.setdefault("PTQQ", [])
 
         display_dates = date_list[:7]
         today_label = self._date_label(day=date_list[0])
