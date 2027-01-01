@@ -1,5 +1,6 @@
 import json
 from typing import Tuple
+from urllib.parse import urlsplit
 
 from ruamel.yaml import CommentedMap
 
@@ -14,7 +15,8 @@ class PTerClub(_ISiteSigninHandler):
     猫签到
     """
     # 匹配的站点Url，每一个实现类都需要设置为自己的站点Url
-    site_url = "pterclub.com"
+    site_url = "pterclub.net"
+    _supported_hosts = ("pterclub.net", "pterclub.com")
 
     @classmethod
     def match(cls, url: str) -> bool:
@@ -23,7 +25,15 @@ class PTerClub(_ISiteSigninHandler):
         :param url: 站点Url
         :return: 是否匹配，如匹配则会调用该类的signin方法
         """
-        return True if StringUtils.url_equal(url, cls.site_url) else False
+        return any(StringUtils.url_equal(url, host) for host in cls._supported_hosts)
+
+    @classmethod
+    def _attendance_url(cls, site_url: str) -> str:
+        parsed = urlsplit(str(site_url or "").strip())
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme in ("http", "https") and any(host == h or host.endswith("." + h) for h in cls._supported_hosts):
+            return f"{parsed.scheme}://{parsed.netloc}/attendance-ajax.php"
+        return f"https://{cls.site_url}/attendance-ajax.php"
 
     def signin(self, site_info: CommentedMap) -> Tuple[bool, str]:
         """
@@ -39,7 +49,7 @@ class PTerClub(_ISiteSigninHandler):
         timeout = site_info.get("timeout")
 
         # 签到
-        html_text = self.get_page_source(url='https://pterclub.com/attendance-ajax.php',
+        html_text = self.get_page_source(url=self._attendance_url(site_info.get("url")),
                                          cookie=site_cookie,
                                          ua=ua,
                                          proxy=proxy,

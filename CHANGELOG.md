@@ -2,6 +2,11 @@
 
 本项目基于官方 [jxxghp/MoviePilot-Plugins](https://github.com/jxxghp/MoviePilot-Plugins) 的 `AutoSignIn v3.0.8`（commit `69c7c7dc6fa6e23f639e1dc850fdfbc779f1c98d`）进行本地定制与问题修复。
 
+## v3.0.8.11（2027-01-01）
+- 修复 **猫站（PTerClub）** 域名兼容（`plugins.v3/autosignin/sites/pterclub.py`）：
+  - `match()` 同时兼容 `pterclub.net` 与 `pterclub.com`（原版仅匹配 `.com`）；
+  - 签到请求地址改为按站点配置 URL 拼接 `/attendance-ajax.php`（主机校验限定于 `.net`/`.com`），避免硬编码旧域名。
+
 ## v3.0.8.10（2026-12-30）
 - 修复 **U2（`u2.dmhy.org`）** 签到状态双重误判问题（`plugins.v3/autosignin/sites/u2.py`）：
   1. 历史上用于日期查询的 `<form action="showup.php">` 不再被误判为待签到提交表单，仅排除 `input[name="req"]` 或 `action=show` 表单；
